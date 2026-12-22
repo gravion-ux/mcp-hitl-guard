@@ -234,3 +234,46 @@ def test_cli_help(
     assert "usage: mcp-hitl-guard" in captured.out
     assert expected in captured.out
     assert captured.err == ""
+
+
+def test_inspect_json_valid_token(monkeypatch, capsys):
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    code = main(["inspect", _issue_token(), "--secret-env", SECRET_ENV, "--json"])
+    captured = capsys.readouterr()
+    assert code == 0
+    data = json.loads(captured.out)
+    assert data["tool"] == "approve_po"
+    assert data["workspace"] == "ws_1"
+    assert data["actor"] == "user_9"
+    assert data["signature_valid"] is True
+    assert data["status"] == "valid"
+    assert SECRET not in captured.out and SECRET not in captured.err
+
+
+def test_inspect_json_expired_and_invalid(monkeypatch, capsys):
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    code = main(["inspect", _issue_token(clock_offset=-3600), "--secret-env", SECRET_ENV, "--json"])
+    assert code == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "expired"
+    monkeypatch.setenv(SECRET_ENV, "wrong-secret-value")
+    code = main(["inspect", _issue_token(), "--secret-env", SECRET_ENV, "--json"])
+    captured = capsys.readouterr()
+    assert code == 1
+    data = json.loads(captured.out)
+    assert data["signature_valid"] is False
+    assert data["status"] == "invalid signature"
+    assert "wrong-secret-value" not in captured.out
+
+
+def test_inspect_json_errors(monkeypatch, capsys):
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    code = main(["inspect", "not-a-token", "--secret-env", SECRET_ENV, "--json"])
+    captured = capsys.readouterr()
+    assert code == 1 and captured.out == ""
+    assert "error" in json.loads(captured.err)
+    monkeypatch.delenv(SECRET_ENV, raising=False)
+    code = main(["inspect", _issue_token(), "--secret-env", SECRET_ENV, "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "error" in json.loads(captured.err)
+    assert SECRET not in captured.err
