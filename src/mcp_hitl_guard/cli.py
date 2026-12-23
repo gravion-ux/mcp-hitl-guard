@@ -47,22 +47,27 @@ def _signature_valid(payload_b64: str, provided_sig: str, secret: str) -> bool:
     return hmac.compare_digest(expected, provided_sig)
 
 
-def _inspect(token: str, secret_env: str) -> int:
+def _fail(message: str, code: int, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps({"error": message}), file=sys.stderr)
+    else:
+        print(f"error: {message}", file=sys.stderr)
+    return code
+
+
+def _inspect(token: str, secret_env: str, as_json: bool = False) -> int:
     secret = os.environ.get(secret_env)
     if not secret:
-        print(f"error: environment variable {secret_env} is not set or empty", file=sys.stderr)
-        return 2
+        return _fail(f"environment variable {secret_env} is not set or empty", 2, as_json)
 
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != "hitl1" or not parts[1] or not parts[2]:
-        print("error: token must follow 'hitl1.<payload>.<signature>' format", file=sys.stderr)
-        return 1
+        return _fail("token must follow 'hitl1.<payload>.<signature>' format", 1, as_json)
 
     _, payload_b64, provided_sig = parts
     claims = _decode_payload(payload_b64)
     if claims is None:
-        print("error: token payload is not valid base64url JSON", file=sys.stderr)
-        return 1
+        return _fail("token payload is not valid base64url JSON", 1, as_json)
 
     tool = claims.get("tool")
     workspace = claims.get("ws")
@@ -76,31 +81,43 @@ def _inspect(token: str, secret_env: str) -> int:
         or isinstance(expires_at, bool)
         or not math.isfinite(float(expires_at))
     ):
-        print("error: token payload is missing required claims", file=sys.stderr)
-        return 1
+        return _fail("token payload is missing required claims", 1, as_json)
 
     valid_signature = _signature_valid(payload_b64, provided_sig, secret)
     expired = time.time() >= float(expires_at)
     try:
         expiry_iso = datetime.fromtimestamp(float(expires_at), tz=timezone.utc).isoformat()
     except (OverflowError, OSError, ValueError):
-        print("error: token payload exp timestamp is out of range", file=sys.stderr)
-        return 1
-
-    print(f"tool: {tool}")
-    print(f"workspace: {workspace}")
-    print(f"actor: {actor}")
-    print(f"expires_at: {expiry_iso}")
-    print(f"signature: {'valid' if valid_signature else 'invalid'}")
+        return _fail("token payload exp timestamp is out of range", 1, as_json)
 
     if not valid_signature:
-        print("status: invalid signature")
-        return 1
-    if expired:
-        print("status: expired")
-        return 1
-    print("status: valid")
-    return 0
+        status, code = "invalid signature", 1
+    elif expired:
+        status, code = "expired", 1
+    else:
+        status, code = "valid", 0
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "tool": tool,
+                    "workspace": workspace,
+                    "actor": actor,
+                    "expires_at": expiry_iso,
+                    "signature_valid": valid_signature,
+                    "status": status,
+                }
+            )
+        )
+    else:
+        print(f"tool: {tool}")
+        print(f"workspace: {workspace}")
+        print(f"actor: {actor}")
+        print(f"expires_at: {expiry_iso}")
+        print(f"signature: {'valid' if valid_signature else 'invalid'}")
+        print(f"status: {status}")
+    return code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -118,6 +135,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     inspect_parser.add_argument("token", help="The confirmation token to inspect.")
     inspect_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the result as JSON instead of text.",
+    )
+    inspect_parser.add_argument(
         "--secret-env",
         required=True,
         metavar="VAR",
@@ -126,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "inspect":
-        return _inspect(args.token, args.secret_env)
+        return _inspect(args.token, args.secret_env, as_json=args.json)
     parser.error(f"unknown command: {args.command}")
 
 
