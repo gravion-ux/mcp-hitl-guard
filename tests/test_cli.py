@@ -236,7 +236,9 @@ def test_cli_help(
     assert captured.err == ""
 
 
-def test_inspect_json_valid_token(monkeypatch, capsys):
+def test_inspect_json_valid_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv(SECRET_ENV, SECRET)
     code = main(["inspect", _issue_token(), "--secret-env", SECRET_ENV, "--json"])
     captured = capsys.readouterr()
@@ -250,7 +252,9 @@ def test_inspect_json_valid_token(monkeypatch, capsys):
     assert SECRET not in captured.out and SECRET not in captured.err
 
 
-def test_inspect_json_expired_and_invalid(monkeypatch, capsys):
+def test_inspect_json_expired_and_invalid(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv(SECRET_ENV, SECRET)
     code = main(["inspect", _issue_token(clock_offset=-3600), "--secret-env", SECRET_ENV, "--json"])
     assert code == 1
@@ -265,7 +269,9 @@ def test_inspect_json_expired_and_invalid(monkeypatch, capsys):
     assert "wrong-secret-value" not in captured.out
 
 
-def test_inspect_json_errors(monkeypatch, capsys):
+def test_inspect_json_errors(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv(SECRET_ENV, SECRET)
     code = main(["inspect", "not-a-token", "--secret-env", SECRET_ENV, "--json"])
     captured = capsys.readouterr()

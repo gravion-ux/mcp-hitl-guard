@@ -98,14 +98,18 @@ def _inspect(token: str, secret_env: str, as_json: bool = False) -> int:
         status, code = "valid", 0
 
     if as_json:
-        print(json.dumps({
-            "tool": tool,
-            "workspace": workspace,
-            "actor": actor,
-            "expires_at": expiry_iso,
-            "signature_valid": valid_signature,
-            "status": status,
-        }))
+        print(
+            json.dumps(
+                {
+                    "tool": tool,
+                    "workspace": workspace,
+                    "actor": actor,
+                    "expires_at": expiry_iso,
+                    "signature_valid": valid_signature,
+                    "status": status,
+                }
+            )
+        )
     else:
         print(f"tool: {tool}")
         print(f"workspace: {workspace}")
