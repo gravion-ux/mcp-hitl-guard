@@ -45,7 +45,13 @@ class ReplayStore(Protocol):
 
 
 class InMemoryReplayStore:
-    """Thread-safe bounded in-memory replay store with lazy expiration pruning."""
+    """Thread-safe bounded in-memory replay store with lazy expiration pruning.
+
+    When `max_entries` unexpired nonces are held, recording another evicts the one
+    closest to expiry. The token for an evicted nonce can be redeemed again until it
+    expires, so size `max_entries` above the number of redemptions expected within one
+    token TTL, or use a persistent store that keeps every nonce until expiry.
+    """
 
     def __init__(
         self,

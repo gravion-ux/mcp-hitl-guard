@@ -31,7 +31,8 @@ Redemption calls `ReplayStore.mark_used(nonce, expires_at)`. The store must atom
 accept a fresh nonce once and reject subsequent uses until token expiry.
 
 - The default `InMemoryReplayStore` protects a single process with a lock. It loses
-  state on restart and does not coordinate separate workers.
+  state on restart and does not coordinate separate workers. When full, it evicts
+  the unexpired nonce closest to expiry, so that nonce's token can be redeemed again.
 - `SQLiteReplayStore` persists nonces and uses a unique key to reject duplicates.
   Processes coordinating through it must use the same database.
 - `RedisReplayStore` uses atomic `SET NX PX`; cooperating workers must share the

@@ -78,6 +78,12 @@ the [threat model](threat-model.md) and [PostgreSQL replay store](postgres.md)
 guide for deployment considerations. A successful redemption consumes the token
 before executing the write; it does not make the business transaction exactly once.
 
+`InMemoryReplayStore` holds at most `max_entries` nonces (10,000 by default). When it
+is full of unexpired nonces, recording another evicts the one closest to expiry, and
+the token for that evicted nonce can be redeemed again until it expires. Set
+`max_entries` above the number of redemptions you expect within one TTL, or use a
+shared Redis or PostgreSQL store on busy servers.
+
 ## Verification errors
 
 All four exceptions derive from `ConfirmationError`.
