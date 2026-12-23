@@ -162,6 +162,8 @@ view = SafeXlsxView(
     allowed_columns=("sku", "description", "unit_price"),
 )
 result = view.search("6204-2RS bearing", limit=5)
+payload = view.format_json("6204-2RS bearing", limit=5)
+preview = view.format_markdown(limit=5)
 # Opened read-only with data_only=True; macros, embedded objects, and external
 # links are refused, and sheet/row/column/cell sizes are strictly capped.
 ```
