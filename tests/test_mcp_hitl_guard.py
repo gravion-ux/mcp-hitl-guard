@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import math
+import time
+from typing import Any
+
 import pytest
 
 from mcp_hitl_guard import (
+    ConfirmationChallenge,
     ExpiredTokenError,
     InMemoryReplayStore,
     InvalidSignatureError,
@@ -322,6 +327,158 @@ def test_verify_and_redeem_rejects_non_ascii_token_segments() -> None:
             )
 
 
+def test_confirmation_challenge_expires_in_active_boundary_and_expired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = FakeClock(1_700_000_000.0)
+    mgr = SignedConfirmationManager(SECRET, ttl_seconds=300.0, clock=clock)
+    ch = mgr.issue(
+        tool_name="approve_po",
+        arguments={"order_id": "PO-104", "amount_usd": 450.0},
+        workspace_id="ws_1",
+        actor_id="user_9",
+    )
+
+    # Active window (float, sub-second, and int timestamps)
+    rem_start = ch.expires_in(now=1_700_000_000.0)
+    assert type(rem_start) is float
+    assert rem_start == 300.0
+    assert ch.expires_in(now=1_700_000_120.5) == pytest.approx(179.5)
+    assert ch.expires_in(now=1_700_000_299.75) == pytest.approx(0.25)
+    rem_int = ch.expires_in(now=1_700_000_100)
+    assert type(rem_int) is float
+    assert rem_int == 200.0
+
+    # Exact expiry boundary clamps to +0.0 and aligns with verify_and_redeem expiry
+    clock.advance(300.0)
+    rem_boundary = ch.expires_in(now=clock())
+    assert rem_boundary == 0.0
+    assert math.copysign(1.0, rem_boundary) == 1.0
+    with pytest.raises(ExpiredTokenError):
+        mgr.verify_and_redeem(
+            ch.token,
+            tool_name="approve_po",
+            arguments={"order_id": "PO-104", "amount_usd": 450.0},
+            workspace_id="ws_1",
+            actor_id="user_9",
+        )
+
+    # Past expiry stays clamped at 0.0
+    assert ch.expires_in(now=ch.expires_at + 45.0) == 0.0
+    assert ch.expires_in(now=ch.expires_at + 1_000_000.0) == 0.0
+
+    # The default clock is deterministic in this test too.
+    monkeypatch.setattr(time, "time", lambda: ch.expires_at - 0.25)
+    assert ch.expires_in() == pytest.approx(0.25)
+    monkeypatch.setattr(time, "time", lambda: ch.expires_at + 10.0)
+    assert ch.expires_in() == 0.0
+
+
+@pytest.mark.parametrize("bad_now", [math.nan, math.inf, -math.inf])
+def test_confirmation_challenge_expires_in_rejects_non_finite_now(bad_now: float) -> None:
+    clock = FakeClock()
+    mgr = SignedConfirmationManager(SECRET, ttl_seconds=60.0, clock=clock)
+    ch = mgr.issue(
+        tool_name="approve_po",
+        arguments={"order_id": "PO-104"},
+        workspace_id="ws_1",
+        actor_id="user_9",
+    )
+    with pytest.raises(ValueError, match="finite"):
+        ch.expires_in(now=bad_now)
+    with pytest.raises(ValueError, match="finite"):
+        ch.format_prompt_summary(now=bad_now)
+
+
+def test_confirmation_challenge_expires_in_rejects_bool_and_non_finite_expires_at() -> None:
+    clock = FakeClock()
+    mgr = SignedConfirmationManager(SECRET, ttl_seconds=60.0, clock=clock)
+    ch = mgr.issue(
+        tool_name="approve_po",
+        arguments={"order_id": "PO-104"},
+        workspace_id="ws_1",
+        actor_id="user_9",
+    )
+    bad_bool: Any = True
+    with pytest.raises(ValueError, match="finite"):
+        ch.expires_in(now=bad_bool)
+
+    bad_ch = ConfirmationChallenge(
+        token="hitl1.a.b",
+        tool_name="approve_po",
+        workspace_id="ws_1",
+        actor_id="user_9",
+        args_sha256="0" * 64,
+        issued_at=1_700_000_000.0,
+        expires_at=math.inf,
+        nonce="nonce-bad",
+    )
+    with pytest.raises(ValueError, match="finite"):
+        bad_ch.expires_in(now=1_700_000_000.0)
+
+
+def test_confirmation_challenge_format_prompt_summary_safe_and_stable() -> None:
+    clock = FakeClock(1_700_000_000.0)
+    mgr = SignedConfirmationManager(SECRET, ttl_seconds=300.0, clock=clock)
+    ch = mgr.issue(
+        tool_name="approve_po",
+        arguments={"order_id": "PO-SECRET-999", "notes": "PRIVATE_ARGUMENT_TEXT"},
+        workspace_id="ws_1",
+        actor_id="user_9",
+    )
+
+    active = ch.format_prompt_summary(now=1_700_000_000.0)
+    assert active == "Confirm approve_po in workspace ws_1 as user_9 (expires in 300s)"
+    assert active == ch.format_prompt_summary(now=1_700_000_000.0)
+
+    # Sub-second positive remainder rounds up to 1s instead of displaying 0s while active
+    sub_sec = ch.format_prompt_summary(now=1_700_000_299.75)
+    assert sub_sec == "Confirm approve_po in workspace ws_1 as user_9 (expires in 1s)"
+
+    # Exact boundary and past expiry render expired
+    assert (
+        ch.format_prompt_summary(now=ch.expires_at)
+        == "Confirm approve_po in workspace ws_1 as user_9 (expired)"
+    )
+    assert (
+        ch.format_prompt_summary(now=ch.expires_at + 10.0)
+        == "Confirm approve_po in workspace ws_1 as user_9 (expired)"
+    )
+
+    # Must never leak token, nonce, digest, or raw arguments
+    for secret in (
+        ch.token,
+        ch.nonce,
+        ch.args_sha256,
+        "hitl1.",
+        "PO-SECRET-999",
+        "PRIVATE_ARGUMENT_TEXT",
+    ):
+        assert secret not in active
+
+    # Untrusted control bytes, newlines, ANSI escapes, and oversized labels are neutralized
+    dirty_ch = ConfirmationChallenge(
+        token="hitl1.secret.sig",
+        tool_name="delete_\x1b[31mitem\nFAKE: ok",
+        workspace_id="ws_\x00prod\t" + ("x" * 100),
+        actor_id="actor\r\nadmin",
+        args_sha256="a" * 64,
+        issued_at=1_700_000_000.0,
+        expires_at=1_700_000_060.0,
+        nonce="private-nonce-123",
+    )
+    cleaned = dirty_ch.format_prompt_summary(now=1_700_000_000.0)
+    assert "\n" not in cleaned
+    assert "\r" not in cleaned
+    assert "\x1b" not in cleaned
+    assert "\x00" not in cleaned
+    assert "hitl1." not in cleaned
+    assert "private-nonce-123" not in cleaned
+    assert "a" * 64 not in cleaned
+    assert "..." in cleaned
+    assert len(cleaned) <= 260
+
+
 def test_confirmation_representations_hide_signed_token() -> None:
     mgr = SignedConfirmationManager(SECRET, clock=FakeClock())
     challenge = mgr.issue(
@@ -348,3 +505,20 @@ def test_confirmation_representations_hide_signed_token() -> None:
 
     response = challenge.to_mcp_response(summary="Confirm order")
     assert response["confirmation_token"] == challenge.token
+
+
+def test_prompt_summary_strips_unicode_format_characters() -> None:
+    challenge = ConfirmationChallenge(
+        token="unused",
+        tool_name="approve\u202eorder\u200b",
+        workspace_id="订\u2066单\u2069",
+        actor_id="\u200d\ufeff",
+        args_sha256="a" * 64,
+        issued_at=100.0,
+        expires_at=160.0,
+        nonce="unused",
+    )
+
+    assert challenge.format_prompt_summary(now=100.0) == (
+        "Confirm approveorder in workspace 订单 as unknown (expires in 60s)"
+    )

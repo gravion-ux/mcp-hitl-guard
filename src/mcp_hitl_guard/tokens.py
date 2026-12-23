@@ -7,9 +7,11 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import secrets
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -73,6 +75,25 @@ class InMemoryReplayStore:
             return True
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _safe_display_field(value: str, *, max_chars: int = 64) -> str:
+    """Remove terminal controls and Unicode format characters before capping the label."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", value)
+    cleaned = cleaned.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
+    cleaned = "".join(ch for ch in cleaned if unicodedata.category(ch) != "Cf")
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    if not cleaned:
+        return "unknown"
+    if len(cleaned) > max_chars:
+        return cleaned[: max_chars - 3].rstrip() + "..."
+    return cleaned
+
+
 @dataclass(frozen=True)
 class ConfirmationChallenge:
     """Issued human-in-the-loop challenge binding tool arguments, workspace, and actor."""
@@ -85,6 +106,29 @@ class ConfirmationChallenge:
     issued_at: float
     expires_at: float
     nonce: str
+
+    def expires_in(self, *, now: float | None = None) -> float:
+        """Return remaining seconds before expiration, clamped at 0.0."""
+        current = time.time() if now is None else now
+        if isinstance(current, bool) or not math.isfinite(current):
+            raise ValueError("now must be a finite number.")
+        if isinstance(self.expires_at, bool) or not math.isfinite(self.expires_at):
+            raise ValueError("expires_at must be a finite number.")
+        remaining = float(self.expires_at) - float(current)
+        if remaining <= 0.0:
+            return 0.0
+        if not math.isfinite(remaining):
+            raise ValueError("Remaining lifetime must be finite.")
+        return remaining
+
+    def format_prompt_summary(self, *, now: float | None = None) -> str:
+        """Render a short, display-safe human confirmation prompt without secrets or raw args."""
+        remaining = self.expires_in(now=now)
+        tool = _safe_display_field(self.tool_name)
+        workspace = _safe_display_field(self.workspace_id)
+        actor = _safe_display_field(self.actor_id)
+        expiry = f"expires in {math.ceil(remaining)}s" if remaining > 0.0 else "expired"
+        return f"Confirm {tool} in workspace {workspace} as {actor} ({expiry})"
 
     def to_mcp_response(self, *, summary: str) -> dict[str, Any]:
         """Render a structured MCP tool response asking the caller to confirm the write."""
