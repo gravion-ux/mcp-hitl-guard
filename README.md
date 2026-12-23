@@ -84,6 +84,9 @@ async def submit_purchase_order(
 - **Step 2 (Confirmed call):** Re-invoking with `confirmation_token="hitl1..."` verifies the constant-time HMAC signature, 5-minute TTL, caller & workspace binding, **exact SHA-256 canonical arguments hash**, and single-use replay nonce before running `submit_purchase_order`.
 - **Challenge helpers:** When using `manager.issue(...)` directly, `challenge.expires_in(now=...)` returns remaining seconds clamped at `0.0`, and `challenge.format_prompt_summary(now=...)` renders a short, display-safe confirmation prompt without tokens, nonces, or raw arguments.
 
+See the [signed confirmation tokens guide](docs/tokens.md) for the token lifecycle,
+verification errors and replay-store requirements.
+
 ### 2. Query Untrusted CSV Attachments Safely (`SafeTabularView`)
 
 ```python
