@@ -49,8 +49,8 @@ class InMemoryReplayStore:
 
     When `max_entries` unexpired nonces are held, recording another evicts the one
     closest to expiry. The token for an evicted nonce can be redeemed again until it
-    expires, so size `max_entries` above the number of redemptions expected within one
-    token TTL, or use a persistent store that keeps every nonce until expiry.
+    expires, so size `max_entries` above the number of redemptions expected within your
+    longest token TTL, or use a persistent store that keeps every nonce until expiry.
     """
 
     def __init__(
